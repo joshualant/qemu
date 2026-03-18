@@ -650,6 +650,7 @@ DeviceState *qdev_device_add_from_qdict(const QDict *opts,
     DeviceState *dev;
     BusState *bus = NULL;
     QDict *properties;
+    bool hide_device;
 
     driver = qdict_get_try_str(opts, "driver");
     if (!driver) {
@@ -663,6 +664,11 @@ DeviceState *qdev_device_add_from_qdict(const QDict *opts,
         return NULL;
     }
 
+    /* Is the device hidden from the guest?
+     * If yes, no need to find a default bus if none given...
+     * Bus could be provided at runtime (i.e. in a switch)*/
+    hide_device = qdev_should_hide_device(opts, from_json, errp);
+
     /* find bus */
     path = qdict_get_try_str(opts, "bus");
     if (path != NULL) {
@@ -675,14 +681,14 @@ DeviceState *qdev_device_add_from_qdict(const QDict *opts,
                        driver, object_get_typename(OBJECT(bus)));
             return NULL;
         }
-    } else if (dc->bus_type != NULL) {
+    } else if (dc->bus_type != NULL && !hide_device) {
         bus = qdev_find_default_bus(dc, errp);
         if (!bus) {
             return NULL;
         }
     }
 
-    if (qdev_should_hide_device(opts, from_json, errp)) {
+    if (hide_device) {
         if (bus && !qbus_is_hotpluggable(bus)) {
             error_setg(errp, "Bus '%s' does not support hotplugging",
                        bus->name);
