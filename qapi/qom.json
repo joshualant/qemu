@@ -358,6 +358,23 @@
   'if': 'CONFIG_VHOST_CRYPTO' }
 
 ##
+# @CXLVCSSwitchProperties:
+#
+# Properties for cxl-vcs-switch objects.
+#
+# @usp-ppbs: number of physical upstream PPBs in the switch
+# @dsp-ppbs: number of physical downstream PPBs in the switch
+# @local-fm: true if this instance of qemu contains the MCTP device
+# (FM capabilities), false if vcs will listen for incoming traffic
+# from the remote FM.
+##
+{ 'struct': 'CXLVCSSwitchProperties',
+  'data': {
+    '*usp-ppbs': 'uint8',
+    '*dsp-ppbs': 'uint8',
+    '*local-fm':   'bool'} }
+
+##
 # @DBusVMStateProperties:
 #
 # Properties for dbus-vmstate objects.
@@ -1194,6 +1211,7 @@
     'cryptodev-backend-lkcf',
     { 'name': 'cryptodev-vhost-user',
       'if': 'CONFIG_VHOST_CRYPTO' },
+    'cxl-vcs-switch',
     'dbus-vmstate',
     'filter-buffer',
     'filter-dump',
@@ -1272,6 +1290,7 @@
       'cryptodev-backend-lkcf':     'CryptodevBackendProperties',
       'cryptodev-vhost-user':       { 'type': 'CryptodevVhostUserProperties',
                                       'if': 'CONFIG_VHOST_CRYPTO' },
+      'cxl-vcs-switch':             'CXLVCSSwitchProperties',
       'dbus-vmstate':               'DBusVMStateProperties',
       'filter-buffer':              'FilterBufferProperties',
       'filter-dump':                'FilterDumpProperties',
