@@ -14,11 +14,14 @@
 #include "hw/pci/pcie.h"
 #include "hw/pci/pcie_port.h"
 #include "hw/pci-bridge/cxl_downstream_port.h"
+#include "hw/pci-bridge/cxl_upstream_port.h"
 #include "hw/qdev-properties.h"
 #include "hw/qdev-properties-system.h"
 #include "hw/cxl/cxl.h"
 #include "hw/cxl/cxl_port.h"
 #include "qapi/error.h"
+#include "hw/cxl/cxl_vcs_switch.h"
+
 
 typedef struct CXLDownstreamPort {
     /*< private >*/
@@ -198,6 +201,14 @@ static void cxl_dsp_realize(PCIDevice *d, Error **errp)
                      PCI_BASE_ADDRESS_SPACE_MEMORY |
                          PCI_BASE_ADDRESS_MEM_TYPE_64,
                      component_bar);
+
+    PCIDevice *parent = pci_bridge_get_device(pci_get_bus(PCI_DEVICE(d)));
+    if (parent && object_dynamic_cast(OBJECT(parent), TYPE_CXL_USP)) {
+        CXLUpstreamPort *usp = CXL_USP(parent);
+        if (usp->vcs_name) {
+            cxl_vcs_register_vppb(usp->swcci.vcs, usp, dsp, errp);
+        }
+    }
 
     return;
 
