@@ -202,13 +202,13 @@ static void cxl_dsp_realize(PCIDevice *d, Error **errp)
                          PCI_BASE_ADDRESS_MEM_TYPE_64,
                      component_bar);
 
-    PCIDevice *parent = pci_bridge_get_device(pci_get_bus(PCI_DEVICE(d)));
-    if (parent && object_dynamic_cast(OBJECT(parent), TYPE_CXL_USP)) {
-        CXLUpstreamPort *usp = CXL_USP(parent);
-        if (usp->vcs_name) {
-            cxl_vcs_register_vppb(usp->swcci.vcs, usp, dsp, errp);
-        }
-    }
+    //PCIDevice *parent = pci_bridge_get_device(pci_get_bus(PCI_DEVICE(d)));
+    //if (parent && object_dynamic_cast(OBJECT(parent), TYPE_CXL_USP)) {
+    //    CXLUpstreamPort *usp = CXL_USP(parent);
+    //    if (usp->vcs_name) {
+    //        cxl_vcs_register_vppb(usp->swcci.vcs, usp, dsp, errp);
+    //    }
+    //}
 
     return;
 

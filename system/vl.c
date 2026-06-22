@@ -1849,38 +1849,50 @@ static void incoming_option_parse(const char *str)
     incoming = incoming_str[MIGRATION_CHANNEL_TYPE_MAIN];
 }
 
+//static void object_option_parse(const char *str)
+//{
+//    QemuOpts *opts;
+//    const char *type;
+//    Visitor *v;
+//
+//    if (str[0] == '{') {
+//        QObject *obj = qobject_from_json(str, &error_fatal);
+//
+//        v = qobject_input_visitor_new(obj);
+//        qobject_unref(obj);
+//    } else {
+//        opts = qemu_opts_parse_noisily(qemu_find_opts("object"),
+//                                       str, true);
+//        if (!opts) {
+//            exit(1);
+//        }
+//
+//        type = qemu_opt_get(opts, "qom-type");
+//        if (!type) {
+//            error_report(QERR_MISSING_PARAMETER, "qom-type");
+//            exit(1);
+//        }
+//        if (user_creatable_print_help(type, opts)) {
+//            exit(0);
+//        }
+//
+//        v = opts_visitor_new(opts);
+//    }
+//
+//    object_option_add_visitor(v);
+//    visit_free(v);
+//}
+// NEW:
 static void object_option_parse(const char *str)
 {
-    QemuOpts *opts;
-    const char *type;
-    Visitor *v;
-
-    if (str[0] == '{') {
-        QObject *obj = qobject_from_json(str, &error_fatal);
-
-        v = qobject_input_visitor_new(obj);
-        qobject_unref(obj);
-    } else {
-        opts = qemu_opts_parse_noisily(qemu_find_opts("object"),
-                                       str, true);
-        if (!opts) {
-            exit(1);
-        }
-
-        type = qemu_opt_get(opts, "qom-type");
-        if (!type) {
-            error_report(QERR_MISSING_PARAMETER, "qom-type");
-            exit(1);
-        }
-        if (user_creatable_print_help(type, opts)) {
-            exit(0);
-        }
-
-        v = opts_visitor_new(opts);
+    ObjectOption *opt = g_new0(ObjectOption, 1);
+    opt->opts = user_creatable_parse_str(str, &error_fatal);
+    if (!opt->opts) {
+        /* Help was printed */
+        g_free(opt);
+        exit(EXIT_SUCCESS);
     }
-
-    object_option_add_visitor(v);
-    visit_free(v);
+    QTAILQ_INSERT_TAIL(&object_opts, opt, next);
 }
 
 static void overcommit_parse(const char *str)

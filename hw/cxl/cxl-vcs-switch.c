@@ -12,6 +12,38 @@
 #include "hw/cxl/cxl_vcs_switch.h"
 #include "qobject/qdict.h"
 #include "monitor/qdev.h"
+#include "hw/cxl/cxl_vcs_ipc.h"
+
+/* Determine whether to send a command to remote process  */
+static bool vcs_command_is_local(CXLVCSSwitch *sw, uint8_t dest_vcs_id)
+{
+    return sw->guest_local_vcs[dest_vcs_id];
+}
+
+/* find the correct connection (in case of more than 2 VCS's) */
+//static CXLVCSIpcConn *cxl_vcs_find_conn_from_path(CXLVCSSwitch *sw,
+        //const char *path)
+//{
+    //for (int i = 0; i < sw->num_ipc_conns; i++) {
+        //if (strcmp(sw->ipc_conns[i]->path, path) == 0) {
+            //return sw->ipc_conns[i];
+        //}
+    //}
+    //return NULL;
+//}
+
+static CXLVCSIpcConn *cxl_vcs_find_conn_from_vcs(CXLVCSSwitch *sw,
+       uint8_t vcs_id)
+{
+    return sw->ipc_conns[vcs_id] ? sw->ipc_conns[vcs_id] : NULL;
+    //if(sw->local_vcs)
+    //for (int i = 0; i < sw->num_ipc_conns; i++) {
+        //if (strcmp(sw->ipc_conns[i].path, path) == 0) {
+            ////return &sw->ipc_conns[i];
+        //}
+    //}
+    //return NULL;
+}
 
 /* Primary FM here is used when the FM is local to the QEMU instance. Setting
  * local-fm=false in cli results in instantiation of remote listener for FM
@@ -19,12 +51,12 @@
 static bool cxl_vcs_get_local_fm(Object *obj, Error **errp)
 {
     CXLVCSSwitch *vcs = CXL_VCS_SWITCH(obj);
-    return vcs->local_fm;
+    return vcs->guest_local_fm;
 }
 static void cxl_vcs_set_local_fm(Object *obj, bool value, Error **errp)
 {
     CXLVCSSwitch *vcs = CXL_VCS_SWITCH(obj);
-    vcs->local_fm = value;
+    vcs->guest_local_fm = value;
 }
 
 /* Binds an already realized MLD to a VPPB in the switch */
@@ -90,7 +122,8 @@ static CXLRetCode cxl_vcs_bind_qdict_vppb(CXLVCSSwitch *sw, uint8_t vcs_id,
 CXLRetCode cxl_vcs_bind_vppb(CXLVCSSwitch *sw, uint8_t vcs_id, uint8_t vppb_id,
         uint8_t dsp_ppb_id, uint16_t ld_id)
 {
-    if(cxl_vcs_get_local_fm(OBJECT(sw), NULL)) {
+    //if(cxl_vcs_get_local_fm(OBJECT(sw), NULL)) {
+    if(vcs_command_is_local(sw, vcs_id)) {
         if(ld_id == CXL_UNSUPPORTED_LD_ID) {
             return cxl_vcs_bind_qdict_vppb(sw, vcs_id, vppb_id,
                     dsp_ppb_id, ld_id);
@@ -103,7 +136,12 @@ CXLRetCode cxl_vcs_bind_vppb(CXLVCSSwitch *sw, uint8_t vcs_id, uint8_t vppb_id,
     }
     else {
         // TODO: Send bind command to remote QEMU process...
-        return CXL_MBOX_UNSUPPORTED;
+        CXLVCSIpcConn *conn = cxl_vcs_find_conn_from_vcs(sw, vcs_id);
+        if (!conn) {
+            return CXL_MBOX_INTERNAL_ERROR;
+        }
+        return cxl_vcs_ipc_send_bind(sw->ipc_conns[vcs_id],
+                                          vcs_id, vppb_id, dsp_ppb_id, ld_id);
     }
 }
 
@@ -193,7 +231,28 @@ CXLRetCode cxl_vcs_unbind_vppb(CXLVCSSwitch *sw, uint8_t vcs_id,
     /*TODO: Only currently unbinding an unrealizing whole device.
      * Implement for MLD partial unbinding of single extents etc.
      * */
-    return cxl_vcs_unbind_qdict_vppb(sw, vcs_id, vppb_id, option);
+    if(vcs_command_is_local(sw, vcs_id)) {
+        return cxl_vcs_unbind_qdict_vppb(sw, vcs_id, vppb_id, option);
+        // nned to work out how to support partial unbind (still realized devices!)
+        //if(ld_id == CXL_UNSUPPORTED_LD_ID) {
+            //return cxl_vcs_bind_qdict_vppb(sw, vcs_id, vppb_id,
+                    //dsp_ppb_id, ld_id);
+        //} else {
+            //// TODO: Connect up already realized device
+            // (needed for MLD support).
+            //return cxl_vcs_bind_realized_vppb(sw, vcs_id, vppb_id,
+                    //dsp_ppb_id, ld_id);
+        //}
+    }
+    else {
+        // TODO: Send unbind command to remote QEMU process...
+        CXLVCSIpcConn *conn = cxl_vcs_find_conn_from_vcs(sw, vcs_id);
+        if (!conn) {
+            return CXL_MBOX_INTERNAL_ERROR;
+        }
+        return cxl_vcs_ipc_send_unbind(sw->ipc_conns[vcs_id],
+                                                vcs_id, vppb_id, option);
+    }
 }
 
 void cxl_vcs_identify_switch_device(CXLVCSSwitch *sw)
@@ -213,14 +272,16 @@ void cxl_vcs_get_virtual_switch_info(CXLVCSSwitch *sw)
     //TODO: implement
 }
 
-void cxl_vcs_register_usp(CXLVCSSwitch *sw, CXLUpstreamPort *usp,
-        Error **errp)
-{
-    uint8_t ppb = usp->ppb;
 
-    if(strcmp(object_get_canonical_path_component(OBJECT(sw)), usp->vcs_name)) {
-        error_setg(errp, "VCS id for USP and switch do not match...\n");
-    }
+static void cxl_vcs_register_usp(CXLVCSSwitch *sw, CXLUpstreamPort *usp,
+        bool is_local, uint8_t ppb, Error **errp)
+{
+
+    //if(is_local) {
+    //    if(strcmp(object_get_canonical_path_component(OBJECT(sw)), usp->vcs_name)) {
+    //        error_setg(errp, "VCS id for USP and switch do not match...\n");
+    //    }
+    //}
 
     if (ppb >= sw->num_usp_ppbs) {
         error_setg(errp, "vcs '%s': ppb %u >= usp-ppbs %u",
@@ -234,15 +295,29 @@ void cxl_vcs_register_usp(CXLVCSSwitch *sw, CXLUpstreamPort *usp,
         return;
     }
 
+    // Always true to the local guest for the given usp-ppb...
+    sw->guest_local_vcs[ppb] = is_local;
+
     sw->usp_ppbs[ppb] = g_new0(CXLUpstreamPPB, 1);
     sw->usp_ppbs[ppb]->usp = usp;
+    sw->usp_ppbs[ppb]->is_local_fm = sw->guest_local_fm;
     sw->usp_ppbs[ppb]->info = g_new0(CXLVCSInfoBlock, 1);
     sw->usp_ppbs[ppb]->info->vcs_id = ppb;
     sw->usp_ppbs[ppb]->info->usp_id = ppb;
     sw->usp_ppbs[ppb]->info->num_vppbs = 0;
     sw->usp_ppbs[ppb]->info->vcs_state = CXL_VCS_STATE_ENABLED;
-    usp->swcci.vcs = sw;
+    if(usp) {
+        usp->swcci.vcs = sw;
+    }
 }
+
+static void cxl_vcs_register_remote_usp_server(CXLVCSSwitch *sw, uint8_t ppb, Error **errp) {
+    cxl_vcs_register_usp(sw, NULL, false, ppb, errp);
+}
+
+//static void cxl_vcs_register_local_usp(CXLVCSSwitch *sw, CXLUpstreamPort *usp, Error **errp) {
+    //cxl_vcs_register_usp(sw, usp, true, 0UL, errp);
+//}
 
 void cxl_vcs_register_vppb(CXLVCSSwitch *sw, CXLUpstreamPort *usp,
         CXLDownstreamPort *dsp, Error **errp)
@@ -255,10 +330,11 @@ void cxl_vcs_register_vppb(CXLVCSSwitch *sw, CXLUpstreamPort *usp,
                 vcs = sw->usp_ppbs[i];
                 break;
             }
-        } else {
-            error_setg(errp, "The USP was not found in the VCS list...");
-            return;
         }
+    }
+    if(!vcs) {
+        error_setg(errp, "The USP was not found in the VCS list...");
+        return;
     }
 
     for(int i = 0; i < CXL_MAX_VPPB_PER_VCS; i++) {
@@ -389,7 +465,7 @@ static void cxl_vcs_ppb_unrealize_listener(DeviceListener *listener,
         DeviceState *dev)
 {
     CXLVCSSwitch *sw = container_of(listener, CXLVCSSwitch, listener);
-    CXLDownstreamPPB *dspppb;
+    CXLDownstreamPPB *dspppb = NULL;
     CXLVPPBInfo *vppb_info;
 
     for (int i = 0; i < sw->num_dsp_ppbs; i++) {
@@ -398,29 +474,182 @@ static void cxl_vcs_ppb_unrealize_listener(DeviceListener *listener,
             break;
         }
     }
-    if(!dspppb) {
+    if (!dspppb) {
         return;
     }
 
-    vppb_info =
-        sw->usp_ppbs[dspppb->bound_vcs_id]->info->vppbs[dspppb->bound_vppb_id];
+    uint8_t vcs_id  = dspppb->bound_vcs_id;
+    uint8_t vppb_id = dspppb->bound_vppb_id;
+
+    vppb_info = sw->usp_ppbs[vcs_id]->info->vppbs[vppb_id];
     object_unparent(OBJECT(dspppb->dev));
-    dspppb->dev = NULL;
+    dspppb->dev           = NULL;
     dspppb->is_bound      = false;
     dspppb->bound_vcs_id  = 0;
     dspppb->bound_vppb_id = 0;
     vppb_info->binding_status = CXL_VPPB_BINDING_STATUS_UNBOUND;
     vppb_info->bound_port_id  = 0;
     vppb_info->bound_ld_id    = CXL_INVALID_BOUND_LD_ID;
-    /* TODO: generate Virtual CXL Switch Event Record */
+
+    CXLVCSIpcConn *conn = sw->ipc_conns[vcs_id];
+    if (conn) {
+        cxl_vcs_ipc_send_event(conn, vcs_id, vppb_id,
+                               CXL_VPPB_BINDING_STATUS_UNBOUND, 0, 0);
+    }
+}
+
+static CXLVCSIpcConn *cxl_vcs_find_or_create_conn(CXLVCSSwitch *sw,
+                                                    const char *path,
+                                                    uint8_t vcs_id,
+                                                    Error **errp)
+{
+    for (int i = 0; i < sw->num_ipc_conns; i++) {
+        if (strcmp(sw->ipc_conns[i]->path, path) == 0) {
+            return sw->ipc_conns[i];
+        }
+    }
+    if (sw->num_ipc_conns >= CXL_MAX_VCS_PORTS) {
+        error_setg(errp, "cxl-vcs-switch: too many IPC connections");
+        return NULL;
+    }
+    CXLVCSIpcConn *conn = g_new0(CXLVCSIpcConn, 1);
+    sw->ipc_conns[sw->num_ipc_conns++] = conn;
+    conn->path = g_strdup(path);
+    if (sw->guest_local_fm) {
+        conn->remote_vcs_id = vcs_id;
+        sw->ipc_conns[sw->num_ipc_conns++] = conn;
+        cxl_vcs_ipc_conn_server_start(conn, path, sw);
+    } else {
+        cxl_vcs_ipc_conn_client_start(conn, path, sw);
+    }
+    return *errp ? NULL : conn;
+}
+
+static void cxl_vcs_link_dsp(PCIBus *bus, PCIDevice *pdev, void *opaque)
+{
+    CXLVCSSwitch *sw = opaque;
+    PCIDevice *parent = pci_bridge_get_device(bus);
+
+    if (!object_dynamic_cast(OBJECT(pdev), TYPE_CXL_DSP)) {
+        return;
+    }
+    CXLUpstreamPort *usp = CXL_USP(parent);
+    cxl_vcs_register_vppb(sw, usp, CXL_DSP(pdev), &error_fatal);
+}
+
+// TODO: This should be in a shared header, taken from dev-mctp.c
+// Also a TODO in that file to move things to header...
+#define MCTP_CXL_MAILBOX_BYTES 128
+
+static void cxl_vcs_machine_done(Notifier *notifier, void *data)
+{
+    CXLVCSSwitch *sw = container_of(notifier, CXLVCSSwitch, machine_done);
+    CXLVCSSwitchUSPOptionsList *it = sw->usp_opts;
+    int vcs_id = 0;
+
+    while(it) {
+        CXLVCSSwitchUSPOptions *opts = it->value;
+        vcs_id = opts->has_vcs_id ? opts->vcs_id : vcs_id;
+
+        if (sw->guest_local_fm) {
+            if (opts->local && opts->remote) {
+                error_setg(&error_fatal, "vcs %d: local and remote both set on master", vcs_id);
+                return;
+            } else if (opts->remote) {
+                /* Remote VCS slot, set up server and register remote USP*/
+                sw->guest_local_vcs[vcs_id] = false;
+                sw->ipc_conns[vcs_id] =
+                    cxl_vcs_find_or_create_conn(sw, opts->remote, vcs_id, &error_fatal);
+                cxl_vcs_register_remote_usp_server(sw, vcs_id, &error_fatal);
+            } else if (opts->local) {
+                /* (set, unset, true): local VCS vcs_id — register USP */
+                bool ambig = false;
+                Object *o = object_resolve_path_type(opts->local, TYPE_CXL_USP, &ambig);
+                if (!o) {
+                    error_setg(&error_fatal, "usps.%d: cannot find USP '%s'", vcs_id, opts->local);
+                    return;
+                }
+                CXLUpstreamPort *usp = CXL_USP(o);
+                cxl_vcs_register_usp(sw, usp, true, vcs_id, &error_fatal);
+                //if (vcs_id != usp->ppb) {
+                    //sw->usp_ppbs[vcs_id]        = sw->usp_ppbs[usp->ppb];
+                    //sw->guest_local_vcs[vcs_id] = true;
+                //}
+                pci_for_each_device_under_bus(
+                    pci_bridge_get_sec_bus(PCI_BRIDGE(usp)),
+                    cxl_vcs_link_dsp, sw);
+            } else {
+                error_setg(&error_fatal, "usps.%d: neither local nor remote set on master", vcs_id);
+                return;
+            }
+
+            vcs_id++;
+        } else {
+            if (!opts->local || !opts->remote || !opts->has_vcs_id) {
+                error_setg(&error_fatal,
+                           "usps.%d: satellite requires both local and remote", vcs_id);
+                return;
+            }
+
+            /* (set, set, false): register USP + client socket */
+            bool ambig = false;
+            Object *o = object_resolve_path_type(opts->local, TYPE_CXL_USP, &ambig);
+            if (!o) {
+                error_setg(&error_fatal, "usps.%d: cannot find USP '%s'", vcs_id, opts->local);
+                return;
+            }
+            CXLUpstreamPort *usp = CXL_USP(o);
+            //cxl_vcs_register_local_usp(sw, usp, &error_fatal);
+            cxl_vcs_register_usp(sw, usp, true, vcs_id, &error_fatal);
+            //if (vcs_id != usp->ppb) {
+                //sw->usp_ppbs[slot]        = sw->usp_ppbs[usp->ppb];
+                //sw->guest_local_vcs[slot] = true;
+            //}
+            pci_for_each_device_under_bus(
+                pci_bridge_get_sec_bus(PCI_BRIDGE(usp)),
+                cxl_vcs_link_dsp, sw);
+            sw->ipc_conns[vcs_id] =
+                cxl_vcs_find_or_create_conn(sw, opts->remote, vcs_id, &error_fatal);
+
+        }
+
+        it = it->next;
+    }
+
+    if (sw->guest_local_fm) {
+        DeviceState *id_dev = NULL;
+
+        if (sw->cci_intf) {
+            id_dev = DEVICE(sw->cci_intf);
+        } else if (sw->usp_ppbs[0] && sw->usp_ppbs[0]->usp) {
+            id_dev = DEVICE(sw->usp_ppbs[0]->usp);
+        }
+
+        if (id_dev) {
+            cxl_initialize_vcs_mctpcci(&sw->swcci, sw,
+                id_dev, DEVICE(sw->cci_intf), CXL_MAILBOX_MAX_PAYLOAD_SIZE);
+            cxl_initialize_vcs_mctpcci(&sw->mctpcci, sw,
+                id_dev, sw->mctp_intf, MCTP_CXL_MAILBOX_BYTES);
+        } else {
+            error_setg(&error_fatal,
+                       "The FM VCS requires either a master USP or a "
+                       "cxl-switch-mailbox-cci device targeting it...");
+        }
+    }
 }
 
 static void cxl_vcs_switch_complete(UserCreatable *uc, Error **errp)
 {
     CXLVCSSwitch *sw = CXL_VCS_SWITCH(uc);
+
     sw->listener.hide_device = cxl_vcs_hide_device_listener;
     sw->listener.unrealize = cxl_vcs_ppb_unrealize_listener;
     device_listener_register(&sw->listener);
+
+    if (sw->usp_opts) {
+        sw->machine_done.notify = cxl_vcs_machine_done;
+        qemu_add_machine_init_done_notifier(&sw->machine_done);
+    }
 }
 
 static void vcs_get_usp_ppbs(Object *obj, Visitor *v, const char *name,
@@ -460,6 +689,28 @@ static void vcs_set_dsp_ppbs(Object *obj, Visitor *v, const char *name,
     vcs->num_dsp_ppbs = val;
 }
 
+static void cxl_vcs_get_usps(Object *obj, Visitor *v, const char *name,
+                              void *opaque, Error **errp)
+{
+    CXLVCSSwitch *sw = CXL_VCS_SWITCH(obj);
+    visit_type_CXLVCSSwitchUSPOptionsList(v, name, &sw->usp_opts, errp);
+}
+
+static void cxl_vcs_set_usps(Object *obj, Visitor *v, const char *name,
+                              void *opaque, Error **errp)
+{
+    CXLVCSSwitch *sw = CXL_VCS_SWITCH(obj);
+    CXLVCSSwitchUSPOptionsList *list = NULL;
+
+    visit_type_CXLVCSSwitchUSPOptionsList(v, name, &list, errp);
+    if (!list) {
+        return;
+    }
+    qapi_free_CXLVCSSwitchUSPOptionsList(sw->usp_opts);
+    sw->usp_opts = list;
+}
+
+
 static void cxl_vcs_class_init(ObjectClass *oc, const void *data)
 {
     CXLVCSSwitchClass *cc = CXL_VCS_SWITCH_CLASS(oc);
@@ -488,16 +739,36 @@ static void cxl_vcs_class_init(ObjectClass *oc, const void *data)
                           NULL, NULL);
     object_class_property_set_description(oc, "dsp-ppbs",
         "Number of downstream ports in the switch");
+    //object_class_property_add_str(oc, "ipc-path",
+                                  //cxl_vcs_get_full_ipc_path,
+                                  //cxl_vcs_set_full_ipc_path);
+    //object_class_property_set_description(oc, "ipc-path",
+        //"Unix socket path: satellite listens here, master connects per-PPB");
+    object_class_property_add(oc, "usps", "CXLVCSSwitchUSP",
+                          cxl_vcs_get_usps, cxl_vcs_set_usps, NULL, NULL);
+    object_class_property_set_description(oc, "usps",
+        "List of USP slot assignments: usps.N.local=<id> or usps.N.remote=<socket>");
 }
 
 static void cxl_vcs_instance_init(Object *obj)
 {
+    CXLVCSSwitch *vcs = CXL_VCS_SWITCH(obj);
+    for(uint8_t i; i<CXL_MAX_VCS_PORTS; i++) vcs->guest_local_vcs[i] = false;
+
+    //qemu_add_machine_init_done_notifier(&vcs->machine_done);
     // TODO: Nothing here yet...
 }
 
 static void cxl_vcs_instance_finalize(Object *obj)
 {
     // TODO: Nothing here yet...
+    CXLVCSSwitch *sw = CXL_VCS_SWITCH(obj);
+    for (int i = 0; i < sw->num_ipc_conns; i++) {
+        cxl_vcs_ipc_conn_stop(sw->ipc_conns[i]);
+    }
+    g_free(sw->full_ipc_path);
+
+    qapi_free_CXLVCSSwitchUSPOptionsList(sw->usp_opts);
 }
 
 static const InterfaceInfo cxl_vcs_interfaces[] = {

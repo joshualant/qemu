@@ -607,13 +607,14 @@ static void usb_cxl_mctp_realize(USBDevice *dev, Error **errp)
         s->type = cxl_switch;
         s->cci = &sw->mctpcci;
 	s->cci->vcs = sw;
+        sw->mctp_intf = DEVICE(dev);
 
-	if(sw->usp_ppbs[0]) {
-	    cxl_initialize_vcs_mctpcci(s->cci, CXL_VCS_SWITCH(s->target),
-		DEVICE(sw->usp_ppbs[0]->usp), DEVICE(dev), MCTP_CXL_MAILBOX_BYTES);
-	} else {
-	    error_setg(errp, "No master USP associated with the VCS");
-	}
+	//if(sw->usp_ppbs[0]) {
+	//    cxl_initialize_vcs_mctpcci(s->cci, CXL_VCS_SWITCH(s->target),
+	//	DEVICE(sw->usp_ppbs[0]->usp), DEVICE(dev), MCTP_CXL_MAILBOX_BYTES);
+	//} else {
+	//    error_setg(errp, "No master USP associated with the VCS");
+	//}
         return;
     }
 

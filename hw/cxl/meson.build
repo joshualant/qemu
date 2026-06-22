@@ -8,6 +8,7 @@ system_ss.add(when: 'CONFIG_CXL',
                    'cxl-events.c',
                    'switch-mailbox-cci.c',
                    'cxl-vcs-switch.c',
+                   'cxl-vcs-ipc.c',
                ),
                if_false: files(
                    'cxl-host-stubs.c',

@@ -866,7 +866,8 @@ static CXLRetCode cmd_get_virtual_switch_info(const struct cxl_cmd *cmd,
         (num_vcs_ret * sizeof(*out->vcs_info_list));
     for(int i = 0; i < num_vcs_ret; i++) {
         //num_vppbs_ret = get_num_vppbs_in_vcs(cci->d, i);
-        num_vppbs_ret = cci->vcs->usp_ppbs[i]->info->num_vppbs;
+        num_vppbs_ret = cci->vcs->usp_ppbs[i] ?
+            cci->vcs->usp_ppbs[i]->info->num_vppbs : 0;
         //vPPB List Entry Count=min(vPPB List Limit, Number of vPPBs).
         len_out_tmp = (num_vppbs_ret <= VPPB_LIST_LIMIT) ?
                 len_out_tmp + (num_vppbs_ret * sizeof(struct vppb_info)) :
@@ -882,6 +883,14 @@ static CXLRetCode cmd_get_virtual_switch_info(const struct cxl_cmd *cmd,
     uint8_t *ptr = (uint8_t *)out->vcs_info_list;
 
     for (int i = 0; i < num_vcs_ret; i++) {
+        if (!cci->vcs->usp_ppbs[i]) {
+            /* Unregistered VCS slot - emit an empty/disabled entry. */
+            *ptr++ = i;
+            *ptr++ = CXL_VCS_STATE_DISABLED;
+            *ptr++ = i;
+            *ptr++ = 0;
+            continue;
+        }
         CXLVCSInfoBlock *info = cci->vcs->usp_ppbs[i]->info;
         uint8_t num_vppbs = info->num_vppbs;
         uint8_t vppb_count = MIN(num_vppbs - in->start_vppb,

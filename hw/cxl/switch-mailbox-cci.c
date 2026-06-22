@@ -67,17 +67,22 @@ static void cswbcci_realize(PCIDevice *pci_dev, Error **errp)
                                REG_LOC_DVSEC_LENGTH, REG_LOC_DVSEC,
                                REG_LOC_DVSEC_REVID, (uint8_t *)regloc_dvsec);
 
-    if(vcs) {
-	if(vcs->usp_ppbs[0]) {
-	    cxl_initialize_vcs_mctpcci(cswmb->cci,
-		vcs, DEVICE(vcs->usp_ppbs[0]->usp), DEVICE(pci_dev), CXL_MAILBOX_MAX_PAYLOAD_SIZE);
-	} else {
-	    error_setg(errp, "The VCS requires a master USP...");
-	}
-    } else {
+    //if(vcs) {
+    //    if(vcs->usp_ppbs[0]) {
+    //        cxl_initialize_vcs_mctpcci(cswmb->cci,
+    //    	vcs, DEVICE(vcs->usp_ppbs[0]->usp), DEVICE(pci_dev), CXL_MAILBOX_MAX_PAYLOAD_SIZE);
+    //    } else {
+    //        error_setg(errp, "The VCS requires a master USP...");
+    //    }
+    //} else {
+    if(!vcs) {
 	cxl_initialize_mailbox_swcci(cswmb->cci, DEVICE(pci_dev),
 				     DEVICE(CXL_USP(cswmb->target)),
 				     CXL_MAILBOX_MAX_PAYLOAD_SIZE);
+    } else {
+        // Set to VCS's swcci, which will be populated in machine done notifier.
+        cswmb->cci = &vcs->swcci;
+        vcs->cci_intf = pci_dev;
     }
 }
 

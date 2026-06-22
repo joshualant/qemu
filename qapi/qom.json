@@ -358,6 +358,18 @@
   'if': 'CONFIG_VHOST_CRYPTO' }
 
 ##
+# @CXLVCSSwitchUSPOptions:
+#
+# @local: id of a local CXL upstream port device
+# @remote: Unix socket path for a remote VCS instance
+# @vcs-id: VCS id in the whole switch topology (local and remote
+# instances)
+##
+{ 'struct': 'CXLVCSSwitchUSPOptions',
+ 'data': { '*local': 'str', '*remote': 'str' , '*vcs-id': 'uint8'} }
+
+
+##
 # @CXLVCSSwitchProperties:
 #
 # Properties for cxl-vcs-switch objects.
@@ -365,14 +377,17 @@
 # @usp-ppbs: number of physical upstream PPBs in the switch
 # @dsp-ppbs: number of physical downstream PPBs in the switch
 # @local-fm: true if this instance of qemu contains the MCTP device
-# (FM capabilities), false if vcs will listen for incoming traffic
-# from the remote FM.
+#   (FM capabilities), false if vcs will listen for incoming traffic
+#   from the remote FM.
+# @usps: options for usp, local label id, remote socket path, and
+#   vcs-id in the overall distributed switch topology for each USP.
 ##
 { 'struct': 'CXLVCSSwitchProperties',
   'data': {
     '*usp-ppbs': 'uint8',
     '*dsp-ppbs': 'uint8',
-    '*local-fm':   'bool'} }
+    '*local-fm':   'bool',
+    '*usps': ['CXLVCSSwitchUSPOptions']} }
 
 ##
 # @DBusVMStateProperties:
